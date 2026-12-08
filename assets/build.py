@@ -1,43 +1,39 @@
 #!/usr/bin/env python3
-"""Generates the README's animated SVG panels (light + dark) into assets/ and assets/dark/.
-Run: python3 assets/build.py   (edit the CONTENT section, re-run, commit the SVGs).
-Animations are pure CSS inside the SVG (GitHub renders them) and respect prefers-reduced-motion."""
+"""Draws the README panels into assets/*.svg (dark, dot-grid, yellow accent).
+Run: python3 assets/build.py   (needs the gh CLI; a nightly GitHub Action runs it too)."""
+import datetime as dt
+import glob
+import hashlib
+import json
 import os
+import re
+import subprocess
 import textwrap
 from xml.sax.saxutils import escape
 
-W, M = 900, 28
-FS = 1.12  # global font scale
-MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace"
-SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif"
-THEMES = {
-    "light": dict(fg="#1f2328", dim="#59636e", line="#d1d9e0", acc="#4f46e5", card="#f6f8fa", acc2="#0969da"),
-    "dark": dict(fg="#e6edf3", dim="#9198a1", line="#30363d", acc="#22d3ee", card="#151b23", acc2="#79c0ff"),
-}
+LOGIN = "ihusnainalii"
+W, M = 1200, 48
+BG, CARD, LINE, FG, BODY, DIM, ACC, INK = "#0e0e11", "#15151a", "#26262d", "#f1f1ec", "#b9b9c0", "#8d8d96", "#fff500", "#0e0e11"
+SANS = "'Schibsted Grotesk',-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif"
+MONO = "'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
 
 # ---------------- CONTENT ----------------
-NAME = "HUSNAIN ALI"
-ROLES = [  # header cycles through these
-    "Principal Software Engineer",
-    "Senior iOS Engineer & Mobile Architect",
-    "Platform Engineer · DevSecOps",
-    "AWS DevOps Pro · Claude Certified Architect",
+TERMINAL = [  # (kind, text): cmd = prompt line, out = bold, txt = plain, arrow = bullet
+    ("cmd", "whoami"),
+    ("out", "husnain  ·  principal software engineer  ·  9+ years"),
+    ("txt", "I work where mobile engineering meets cloud and DevOps."),
+    ("cmd", "cat expertise.txt"),
+    ("arrow", "mobile    30+ native and hybrid apps: FinTech, Healthcare, Aviation, AR/VR"),
+    ("arrow", "devops    CI/CD and Infrastructure as Code on AWS and Azure"),
+    ("arrow", "arch      MVVM-C, Clean, VIPER, TDD. 100K+ users, under 2% crash rate"),
+    ("arrow", "security  PCI-DSS and HIPAA infrastructure, shift-left scanning"),
+    ("cmd", "cat now.txt"),
+    ("arrow", "going deeper on Kubernetes and Platform Engineering"),
+    ("arrow", "writing about iOS, cloud and DevOps on Medium"),
 ]
-FOCUS = "ci/cd · kubernetes · devsecops · swift · aws · azure"
-TICKS = ["IOS & SWIFT", "CLOUD & DEVOPS", "PLATFORM ENGINEERING"]
 
-WHOAMI = [
-    "Principal software engineer with 9+ years building scalable systems,",
-    "working where mobile engineering meets cloud and DevOps.",
-    "Clean, modular, testable architecture and automated, secure delivery.",
-]
-WHOAMI_ROWS = [
-    ("MOBILE", "30+ native & hybrid apps across FinTech, Healthcare, Aviation and AR/VR. 4.5+ App Store ratings."),
-    ("DEVOPS", "CI/CD, Infrastructure as Code and cloud-native architecture on AWS and Azure."),
-    ("ARCH", "MVVM-C, Clean, VIPER and TDD. Scaled to 100K+ users at under 2% crash rate."),
-    ("SECURITY", "PCI-DSS and HIPAA compliant infrastructure with shift-left scanning."),
-    ("NOW", "Going deeper on Kubernetes and Platform Engineering. Writing on Medium."),
-]
+STEPS = [("Plan", "clean architecture"), ("Build", "Swift · Node · IaC"), ("Test", "TDD and reviews"),
+         ("Secure", "Trivy · Gitleaks"), ("Deploy", "GitOps · Blue/Green"), ("Observe", "Prometheus · Grafana")]
 
 IMPACT = [
     ("90%", "Faster releases", "end-to-end CI/CD"),
@@ -51,17 +47,17 @@ IMPACT = [
     ("30+", "Apps shipped", "native and hybrid"),
     ("4.5+", "App Store rating", "across client apps"),
     ("75%", "Higher code quality", "reviews and TDD"),
-    ("3", "Regions served", "Europe, Middle East, Asia"),
+    ("3", "Regions served", "Europe · ME · Asia"),
 ]
 
 PROJECT_GROUPS = [
-    ("CLOUD & DEVOPS", [
+    ("Cloud & DevOps", [
         ("MongoDB on Kubernetes", "Auto-scaling, highly available production database architecture on EKS.", "EKS · MongoDB · Helm"),
         ("Siemens CIAM", "Enterprise customer identity and access management platform.", "EKS · Keycloak"),
         ("EC2 to Serverless", "Lambda and Fargate modernization that cut infrastructure costs by 35%.", "AWS · Lambda · Fargate"),
         ("StayX Microservices", "Decomposed a monolith into 11 scalable microservices.", "AWS · Docker"),
     ]),
-    ("MOBILE", [
+    ("Mobile", [
         ("FinPay", "FinTech payments app.", "Swift · iOS"),
         ("Healthcare Suite", "MediCare+, HealthTrack 360 and PharmaLink: booking, e-commerce and supply chain.", "Swift · iOS"),
         ("Volocopter Pilot", "Aviation and mobility platform.", "Swift · iOS"),
@@ -94,257 +90,308 @@ CERTS = [
     ("2017", "Certified iOS Mobile Developer", "eVenture Solutions"),
 ]
 
-FOOTER = "Bridging mobile experiences with cloud-native infrastructure, one pipeline at a time."
 # -----------------------------------------
 
-CSS = """
-.rise{opacity:0;animation:rise .8s cubic-bezier(.2,.7,.2,1) forwards}
-.draw{stroke-dasharray:1;stroke-dashoffset:1;animation:draw 1.4s cubic-bezier(.6,0,.2,1) forwards}
-.grow{transform-box:fill-box;transform-origin:left center;transform:scaleX(0);animation:grow 1.2s cubic-bezier(.2,.7,.2,1) forwards}
-.rot{opacity:0;animation:rot 16s infinite backwards}
-.blink{animation:blink 1.1s steps(1) infinite}
-.pulse{animation:pulse 2.4s ease-in-out infinite}
-.ring{transform-box:fill-box;transform-origin:center;animation:ring 2.4s ease-out infinite}
-@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
-@keyframes draw{to{stroke-dashoffset:0}}
-@keyframes grow{to{transform:scaleX(1)}}
-@keyframes rot{0%{opacity:0;transform:translateY(8px)}4%,21%{opacity:1;transform:translateY(0)}25%,100%{opacity:0;transform:translateY(-8px)}}
-@keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
-@keyframes ring{0%{transform:scale(.5);opacity:.8}80%,100%{transform:scale(2.6);opacity:0}}
-@media (prefers-reduced-motion:reduce){
- *{animation:none!important}
- .rise,.rot.first{opacity:1}.draw{stroke-dashoffset:0}.grow{transform:none}.ring{opacity:0}.rot:not(.first){display:none}
-}
-"""
+CSS = """.up{animation:up .7s cubic-bezier(.2,.8,.2,1) both}
+@keyframes up{from{opacity:0;transform:translateY(12px)}}
+.pop{transform-box:fill-box;transform-origin:center;animation:pop .6s cubic-bezier(.34,1.56,.64,1) .7s both}
+@keyframes pop{from{opacity:0;transform:scale(.6)}}
+.ty{animation:ty .5s steps(24) both}@keyframes ty{from{clip-path:inset(0 100% 0 0)}}
+.bl{animation:bl 1.1s steps(1) infinite}@keyframes bl{50%{opacity:0}}
+.gr{transform-box:fill-box;transform-origin:bottom;animation:gr .9s cubic-bezier(.2,.8,.2,1) both}
+@keyframes gr{from{transform:scaleY(0)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}"""
 
 
-def t(x, y, s, size=13, fill="fg", weight=400, ls=0, anchor="start", fam=MONO, cls=""):
-    c = f' class="{cls}"' if cls else ""
-    return (f'<text{c} x="{x}" y="{y}" font-size="{size * FS:.1f}" font-weight="{weight}" fill="{{{fill}}}" '
-            f'letter-spacing="{ls}" text-anchor="{anchor}" font-family="{fam}">{escape(s)}</text>')
+def t(x, y, s, size=20, fill=BODY, w=400, mono=False, anchor="start", extra=""):
+    return (f'<text x="{x:.0f}" y="{y:.0f}" font-family="{MONO if mono else SANS}" font-size="{size}" font-weight="{w}" '
+            f'fill="{fill}" text-anchor="{anchor}" xml:space="preserve" {extra}>{escape(s)}</text>')
 
 
-def line(y, x1=M, x2=W - M, color="line", delay=0.0, sw=1, vertical=False):
-    if vertical:
-        return (f'<line class="draw" pathLength="1" x1="{x1}" y1="{y}" x2="{x1}" y2="{x2}" stroke="{{{color}}}" '
-                f'stroke-width="{sw}" style="animation-delay:{delay}s"/>')
-    return (f'<line class="draw" pathLength="1" x1="{x1}" y1="{y}" x2="{x2}" y2="{y}" stroke="{{{color}}}" '
-            f'stroke-width="{sw}" style="animation-delay:{delay}s"/>')
+def box(x, y, w, h, fill=CARD, stroke=LINE, rx=16, extra=""):
+    return f'<rect x="{x:.0f}" y="{y:.0f}" width="{w:.0f}" height="{h:.0f}" rx="{rx}" fill="{fill}" stroke="{stroke}" {extra}/>'
 
 
-def rise(delay, *parts):
-    return f'<g class="rise" style="animation-delay:{delay:.2f}s">' + "".join(parts) + "</g>"
+def up(i, *parts, step=0.08):
+    return f'<g class="up" style="animation-delay:{i * step:.2f}s">' + "".join(parts) + "</g>"
 
 
-def chips(x, y, items, maxw, size=11.5, h=24, gap=8, delay=0.0, step=0.04):
-    """Rounded pills that wrap. Returns (parts, next_y)."""
-    parts, cx, d = [], x, delay
-    for it in items:
-        w = len(it) * size * FS * 0.6 + 20
+def title(text, note=""):
+    out = [up(0, t(M, 72, text, 38, FG, 800, extra='letter-spacing="-1"'))]
+    if note:
+        out.append(up(1, t(W - M, 70, note, 17, DIM, mono=True, anchor="end")))
+    return out
+
+
+def panel(parts, h, label, w=W):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="{escape(label)}">\n'
+            f'<style>{CSS}</style>\n'
+            '<defs><pattern id="g" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" fill="#1e1e25"/></pattern></defs>\n'
+            f'<rect width="{w}" height="{h}" rx="22" fill="{BG}"/><rect width="{w}" height="{h}" rx="22" fill="url(#g)"/>'
+            f'<rect x=".5" y=".5" width="{w - 1}" height="{h - 1}" rx="21.5" fill="none" stroke="{LINE}"/>\n'
+            + "\n".join(parts) + "\n</svg>\n")
+
+
+def pills(x, y, items, maxw, size=17, first_accent=False):
+    """Wrapping mono pills. Returns (parts, bottom y)."""
+    out, cx = [], x
+    for i, it in enumerate(items):
+        w = len(it) * size * 0.6 + 30
         if cx + w > x + maxw:
-            cx, y = x, y + h + gap
-        parts.append(rise(d, f'<rect x="{cx}" y="{y}" width="{w:.0f}" height="{h}" rx="{h/2}" fill="{{card}}" stroke="{{line}}"/>',
-                          t(cx + w / 2, y + h / 2 + 4, it, size, "fg", 500, 0, "middle", SANS)))
-        cx += w + gap
-        d += step
-    return parts, y + h
+            cx, y = x, y + size + 32
+        out.append(box(cx, y, w, size + 22, CARD, ACC if first_accent and i == 0 else "#2c2c34", rx=(size + 22) // 2))
+        out.append(t(cx + w / 2, y + size + 6, it, size, FG, mono=True, anchor="middle"))
+        cx += w + 12
+    return out, y + size + 22
 
 
-def section(num, label, path):
-    label_w = len(label) * 12.5 * FS + 18
-    x0 = M + 60 + label_w
-    x1 = W - M - len(path) * 6.8 * FS - 14
-    return [
-        rise(0.0, t(M, 42, num, 36, "acc", 700)),
-        rise(0.1, t(M + 62, 38, label, 12, "fg", 700, 5)),
-        line(33, x0, x1, delay=0.2),
-        rise(0.3, t(W - M, 38, path, 11, "dim", anchor="end")),
-    ], 80
+def hero():
+    p = [up(0, box(M, 56, 120, 128, "none", FG, 28, 'stroke-width="7"'),
+            t(M + 60, 142, "HA", 62, FG, 800, anchor="middle"), box(M + 28, 76, 64, 8, ACC, ACC, 2))]
+    p.append(up(1, t(206, 118, "Hi, I'm", 68, FG, 800, extra='textLength="236" lengthAdjust="spacingAndGlyphs"')))
+    p.append(up(2, box(462, 56, 296, 82, ACC, ACC, 12),
+                t(476, 118, "Husnain", 68, INK, 800, extra='textLength="268" lengthAdjust="spacingAndGlyphs"')))
+    p.append(up(3, t(208, 180, "Principal Software Engineer. I build cloud-native platforms and iOS apps.", 25)))
+    pp, _ = pills(208, 214, ["principal software engineer", "devops & platform", "ios architect", "9+ years"], 940, 17, True)
+    p.append(up(5, *pp))
+    p.append('<g transform="rotate(-5 1015 62)"><g class="pop">' + box(880, 40, 270, 46, ACC, ACC, 8)
+             + t(1015, 70, "ihusnainalii.github.io", 18, INK, 700, True, "middle") + "</g></g>")
+    return p, 300
 
 
-def svg(parts, h):
-    body = "\n".join(parts)
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {h}" width="{W}" height="{h}">\n'
-            f'<style>{CSS}</style>\n{body}\n</svg>\n')
+def button(text, primary=False):
+    w = int(len(text) * 12 + 56)
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} 56" width="{w}" height="56" role="img" aria-label="{escape(text)}">'
+           + box(1, 1, w - 2, 54, ACC if primary else CARD, ACC if primary else "#3a3a42", 14)
+           + t(w / 2, 36, text, 20, INK if primary else FG, 700, True, "middle") + "</svg>\n")
+    return svg
 
 
-def header():
-    y = 58
-    p = [rise(0.0, t(M, y, NAME, 50, "fg", 800, 3))]
-    for i, r in enumerate(ROLES):
-        cls = "rot first" if i == 0 else "rot"
-        p.append(f'<g class="{cls}" style="animation-delay:{i*4}s">' +
-                 t(M, y + 40, r, 20, "acc", 600, 0, fam=SANS) + "</g>")
-    p.append(f'<rect class="blink" x="{M}" y="{y + 59}" width="8" height="14" fill="{{acc}}"/>')
-    p.append(rise(0.4, t(M + 18, y + 70, FOCUS, 12, "dim")))
-    p.append(line(y + 94, delay=0.5))
-    n = len(TICKS)
-    for i, s in enumerate(TICKS):
-        anchor = "start" if i == 0 else ("end" if i == n - 1 else "middle")
-        x = M if i == 0 else (W - M if i == n - 1 else W / 2)
-        p.append(rise(0.7 + i * 0.1, t(x, y + 116, s, 10, "dim", 400, 3, anchor)))
-    p.append(line(y + 128, delay=0.9))
-    return p, y + 146
+def follow(kicker, headline, sub, cta):
+    return [up(0, t(40, 56, kicker, 18, DIM, 700, True)), up(1, t(40, 118, headline, 44, FG, 800)),
+            up(2, t(40, 160, sub, 19, DIM, mono=True)),
+            up(3, box(436, 32, 128, 44, ACC, ACC, 10), t(500, 61, cta, 18, INK, 700, True, "middle"))], 196
 
 
-def whoami():
-    p, y = section("01", "WHOAMI", "~/01-whoami")
-    d = 0.3
-    for ln in WHOAMI:
-        p.append(rise(d, t(M, y, ln, 16, "fg", 400, 0, fam=SANS))); y += 27; d += 0.08
-    y += 10
-    p.append(line(y, delay=d)); y += 14
-    for k, v in WHOAMI_ROWS:
-        ls = textwrap.wrap(v, 88)
-        h = 20 + 24 * len(ls)
-        parts = [f'<rect x="{M}" y="{y}" width="{W - 2*M}" height="{h}" rx="8" fill="{{card}}"/>',
-                 t(M + 18, y + 29, k, 11, "acc", 700, 2)]
-        for j, l in enumerate(ls):
-            parts.append(t(M + 130, y + 29 + j * 22, l, 14, "fg", 400, 0, fam=SANS))
-        p.append(rise(d, *parts))
-        y += h + 8; d += 0.08
-    return p, y + 6
+# ---------------- GitHub numbers ----------------
+def fetch():
+    today = dt.datetime.now(dt.timezone.utc).date()
+    first = today.replace(day=1)
+    for _ in range(11):
+        first = (first - dt.timedelta(days=1)).replace(day=1)
+    cal = "contributionCalendar{totalContributions weeks{contributionDays{date contributionCount}}}"
+    q = ('query{user(login:"%s"){year:contributionsCollection{%s} '
+         'months:contributionsCollection(from:"%sT00:00:00Z",to:"%sT23:59:59Z"){%s}}}') % (LOGIN, cal, first, today, cal)
+    # check=True: a failed query must stop the build, never redraw the panels with zeros
+    u = json.loads(subprocess.run(["gh", "api", "graphql", "-f", f"query={q}"], check=True, capture_output=True, text=True).stdout)["data"]["user"]
+
+    def days(c):
+        return {dt.date.fromisoformat(d["date"]): d["contributionCount"]
+                for w in c["contributionCalendar"]["weeks"] for d in w["contributionDays"]}
+    return u["year"]["contributionCalendar"]["totalContributions"], days(u["year"]), days(u["months"]), first, today
+
+
+def by_month(days):
+    out = {}
+    for d, n in days.items():
+        out[d.replace(day=1)] = out.get(d.replace(day=1), 0) + n
+    return out
+
+
+def stats(total, year, months, today):
+    per_month = by_month(months)
+    best_m = max(per_month, key=per_month.get)
+    best_d = max(year, key=year.get)
+    cards = [(f"{total:,}", "contributions in", "the last year"),
+             (f"{per_month[best_m]:,}", "my most productive month,", f"{best_m:%B %Y}"),
+             (f"{year[best_d]:,}", "my record for a single day,", f"{best_d.day} {best_d:%b %Y}")]
+    p = title("On GitHub", f"redrawn every night · {today.day} {today:%b %Y}")
+    for i, (n, a, b) in enumerate(cards):
+        x, hot = M + i * 376, i == 0
+        p.append(up(i + 2, box(x, 108, 352, 168, ACC if hot else CARD, ACC if hot else LINE),
+                    t(x + 24, 182, n, 66, INK if hot else FG, 800, extra='letter-spacing="-2"'),
+                    t(x + 24, 224, a, 17, "#3d3b12" if hot else DIM, mono=True),
+                    t(x + 24, 250, b, 17, "#3d3b12" if hot else DIM, mono=True)))
+    return p, 316
+
+
+def heatmap(year, today):
+    start = today - dt.timedelta(days=(today.weekday() + 1) % 7 + 25 * 7)  # Sunday, 26 weeks back
+    span = {d: n for d, n in year.items() if start <= d <= today}
+    top = max(span.values(), default=0) or 1
+    shades = [CARD, "#3a380f", "#6e6a10", "#b5ad0a", ACC]
+    p = [up(0, f'<text x="{M}" y="68" font-family="{SANS}" font-weight="800" fill="{FG}" font-size="38">'
+              f'<tspan fill="{ACC}">{sum(span.values()):,}</tspan><tspan font-size="24"> contributions in the last 6 months</tspan></text>')]
+    seen = None
+    for i in range((today - start).days + 1):
+        d = start + dt.timedelta(days=i)
+        col, row = divmod(i, 7)
+        x, y, n = M + col * 42.5, 128 + row * 42.5, span.get(d, 0)
+        if row == 0 and d.month != seen:
+            if seen is not None or d.day <= 14:
+                p.append(t(x, 112, f"{d:%b}", 16, DIM, mono=True))
+            seen = d.month
+        level = 0 if n == 0 else min(4, 1 + int(3.999 * (n / top) ** 0.5))
+        cell = box(x, y, 38, 38, shades[level], shades[level], 8)
+        if n:
+            cell += t(x + 19, y + 24, str(n), 12 if n > 99 else 14, INK if level > 2 else FG, 700, True, "middle")
+        p.append(up(col, cell, step=0.03))
+    p.append(t(M, 460, "contributions per day", 16, DIM, mono=True))
+    p.append(t(W - M, 460, "more", 16, DIM, mono=True, anchor="end"))
+    for k, c in enumerate(shades):
+        p.append(box(990 + k * 22, 446, 17, 17, c, c, 4))
+    p.append(t(980, 460, "less", 16, DIM, mono=True, anchor="end"))
+    return p, 492
+
+
+def monthly(months, first, today):
+    keys, m = [], first
+    while m <= today:
+        keys.append(m)
+        m = (m + dt.timedelta(days=32)).replace(day=1)
+    per_month = by_month(months)
+    sums = {k: per_month.get(k, 0) for k in keys}
+    top = max(sums.values()) or 1
+    p = title("Contributions per month", "last 12 months")
+    for i, k in enumerate(keys):
+        x, h = M + i * 92 + 8, max(3, 170 * sums[k] / top)
+        hot = sums[k] == top
+        p.append(f'<g class="gr" style="animation-delay:{0.2 + i * 0.06:.2f}s">{box(x, 304 - h, 76, h, ACC if hot else "#2c2c34", "none", 7)}</g>')
+        p.append(up(i, t(x + 38, 292 - h, f"{sums[k]:,}", 17, ACC if hot else FG, 700, True, "middle"),
+                    t(x + 38, 334, f"{k:%b}", 17, DIM, mono=True, anchor="middle")))
+    return p, 362
+
+
+# ---------------- content panels ----------------
+def terminal():
+    rows, y = [], 118
+    for i, (kind, text) in enumerate(TERMINAL):
+        if kind == "cmd":
+            y += 14 if i else 0
+            line = t(64, y, "$", 20, ACC, 700, True) + t(92, y, text, 20, FG, 700, True)
+        elif kind == "arrow":
+            line = t(64, y, "→", 20, DIM, 700, True) + t(92, y, text, 20, "#d9d9d4", mono=True)
+        else:
+            line = t(64, y, text, 20, FG if kind == "out" else BODY, 700 if kind == "out" else 400, True)
+        rows.append(f'<g class="ty" style="animation-delay:{0.3 + i * 0.3:.2f}s">{line}</g>')
+        y += 36
+    y += 14
+    rows.append(t(64, y, "$", 20, ACC, 700, True) + f'<rect class="bl" x="92" y="{y - 18}" width="11" height="22" fill="{ACC}"/>')
+    h = y + 62
+    frame = [box(24, 24, W - 48, h - 48, "#121217", LINE, 14)]
+    frame += [f'<circle cx="{50 + k * 22}" cy="52" r="7" fill="{c}"/>' for k, c in enumerate(["#ff6b6b", "#3a3a42", ACC])]
+    frame += [t(600, 58, "husnain@cloud: ~", 16, DIM, mono=True, anchor="middle"),
+              f'<line x1="24" y1="78" x2="{W - 24}" y2="78" stroke="{LINE}"/>']
+    return frame + rows, h
+
+
+def now():
+    p = [up(0, t(M, 66, "NOW AT ILI DIGITAL GMBH", 17, ACC, 700, True)),
+         up(1, t(M, 130, "Principal Software Engineer", 52, FG, 800, extra='letter-spacing="-1.5"')),
+         up(2, t(M, 178, "Mobile engineering meets cloud and DevOps: cloud-native platforms, iOS apps,", 22, DIM),
+            t(M, 210, "clean testable architecture and automated, secure delivery.", 22, DIM)),
+         up(3, t(M, 260, "how I ship", 16, DIM, mono=True))]
+    for i, (name, desc) in enumerate(STEPS):
+        x = M + i * 186
+        p.append(up(4 + i, box(x, 276, 174, 100, CARD, LINE, 12), t(x + 14, 312, f"{i + 1:02d}", 15, DIM, mono=True),
+                    t(x + 44, 312, name, 19, FG, 700, True),
+                    t(x + 87, 352, desc, 13, DIM, mono=True, anchor="middle")))
+    return p, 412
 
 
 def impact():
-    p, y = section("02", "IMPACT", "~/02-impact")
-    gap = 12
-    cw = (W - 2 * M - 3 * gap) / 4
-    for i, (big, lab, sub) in enumerate(IMPACT):
-        cx, cy = M + (i % 4) * (cw + gap), y + (i // 4) * 124
-        d = 0.3 + i * 0.07
-        p.append(rise(d,
-                      f'<rect x="{cx:.0f}" y="{cy}" width="{cw:.0f}" height="112" rx="10" fill="{{card}}" stroke="{{line}}"/>',
-                      t(cx + 20, cy + 50, big, 38, "acc", 800),
-                      t(cx + 20, cy + 76, lab, 14, "fg", 600, 0, fam=SANS),
-                      t(cx + 20, cy + 95, sub, 12, "dim", 400, 0, fam=SANS)))
-        p.append(f'<rect class="grow" x="{cx + 20:.0f}" y="{cy + 104}" width="{cw - 40:.0f}" height="3" rx="1.5" '
-                 f'fill="{{acc}}" opacity=".55" style="animation-delay:{d + 0.4:.2f}s"/>')
-    return p, y + ((len(IMPACT) + 3) // 4) * 124
+    p = title("Impact", "numbers from shipped work")
+    for i, (big, label, sub) in enumerate(IMPACT):
+        x, y, hot = M + (i % 4) * 280, 108 + (i // 4) * 180, i == 0
+        p.append(up(2 + i, box(x, y, 264, 164, ACC if hot else CARD, ACC if hot else LINE),
+                    t(x + 22, y + 70, big, 56, INK if hot else FG, 800, extra='letter-spacing="-1.5"'),
+                    t(x + 22, y + 110, label, 22, INK if hot else FG, 700),
+                    t(x + 22, y + 142, sub, 15, "#3d3b12" if hot else DIM, mono=True), step=0.05))
+    return p, 108 + ((len(IMPACT) + 3) // 4) * 180 + 16
 
 
 def projects():
-    p, y = section("03", "PROJECTS", "~/03-projects")
-    gap = 14
-    cw = (W - 2 * M - gap) / 2
-    ch = 140
-    d = 0.3
-    for gname, items in PROJECT_GROUPS:
-        p.append(rise(d, f'<circle cx="{M + 4}" cy="{y - 4}" r="4" fill="{{acc}}"/>', t(M + 18, y, gname, 12, "fg", 700, 4)))
-        y += 20
+    p, y, n = title("Selected work", "cloud · mobile"), 118, 0
+    for group, items in PROJECT_GROUPS:
+        p.append(up(1, t(M, y + 8, group.upper(), 17, ACC, 700, True)))
+        y += 26
         for i, (name, desc, tags) in enumerate(items):
-            cx, cy = M + (i % 2) * (cw + gap), y + (i // 2) * (ch + gap)
-            lines = textwrap.wrap(desc, 50)[:2]
-            parts = [f'<rect x="{cx:.0f}" y="{cy}" width="{cw:.0f}" height="{ch}" rx="12" fill="{{card}}" stroke="{{line}}"/>',
-                     t(cx + 20, cy + 32, name, 16, "fg", 700, 0, fam=SANS)]
-            for j, ln in enumerate(lines):
-                parts.append(t(cx + 20, cy + 58 + j * 21, ln, 13, "dim", 400, 0, fam=SANS))
-            cx2 = cx + 20
-            for tg in tags.split(" · "):
-                w = len(tg) * 6.8 * FS + 18
-                parts.append(f'<rect x="{cx2:.0f}" y="{cy + 104}" width="{w:.0f}" height="24" rx="12" fill="none" stroke="{{acc}}" opacity=".6"/>')
-                parts.append(t(cx2 + w / 2, cy + 120, tg, 11, "acc", 600, 0, "middle", SANS))
-                cx2 += w + 8
-            p.append(rise(d + (i // 2) * 0.12 + (i % 2) * 0.05, *parts))
-        rows = (len(items) + 1) // 2
-        y += rows * (ch + gap) + 14
-        d += 0.2
-    return p, y - 6
+            x, cy = M + (i % 2) * 564, y + (i // 2) * 204
+            parts = [box(x, cy, 540, 188), t(x + 24, cy + 46, name, 28, FG, 800)]
+            parts += [t(x + 24, cy + 82 + j * 28, line, 20) for j, line in enumerate(textwrap.wrap(desc, 48)[:2])]
+            parts += pills(x + 24, cy + 132, tags.split(" · "), 500, 15)[0]
+            n += 1
+            p.append(up(n, *parts))
+        y += ((len(items) + 1) // 2) * 204 + 20
+    return p, y + 4
 
 
-def opensource():
-    p, y = section("04", "OPEN SOURCE", "~/04-open-source")
-    ch = 132
-    for i, (name, desc, tags) in enumerate(OSS):
-        parts = [f'<rect x="{M}" y="{y}" width="{W - 2*M}" height="{ch}" rx="12" fill="{{card}}" stroke="{{line}}"/>',
-                 t(M + 22, y + 34, name, 17, "fg", 700, 0, fam=SANS),
-                 t(W - M - 22, y + 34, "SWIFT PACKAGE", 10, "dim", 600, 2, "end")]
-        for j, ln in enumerate(textwrap.wrap(desc, 92)[:2]):
-            parts.append(t(M + 22, y + 60 + j * 21, ln, 13, "dim", 400, 0, fam=SANS))
-        cx2 = M + 22
-        for tg in tags.split(" · "):
-            w = len(tg) * 6.8 * FS + 18
-            parts.append(f'<rect x="{cx2:.0f}" y="{y + 96}" width="{w:.0f}" height="24" rx="12" fill="none" stroke="{{acc}}" opacity=".6"/>')
-            parts.append(t(cx2 + w / 2, y + 112, tg, 11, "acc", 600, 0, "middle", SANS))
-            cx2 += w + 8
-        p.append(rise(0.3 + i * 0.15, *parts))
-        y += ch + 14
-    return p, y - 6
+def oss_card(name, desc, tags):
+    p = [up(0, t(M, 58, name, 32, FG, 800), t(W - M, 56, "view repo →", 18, ACC, 700, True, "end"))]
+    lines = textwrap.wrap(desc, 100)[:2]
+    p.append(up(1, *[t(M, 96 + j * 28, line, 21) for j, line in enumerate(lines)]))
+    p.append(up(2, *pills(M, 146, tags.split(" · "), W - 2 * M, 15)[0]))
+    return p, 206
 
 
 def stack():
-    p, y = section("05", "STACK", "~/05-stack")
-    d = 0.3
-    for k, v in STACK:
-        items = v.split(" · ")
-        cp, ny = chips(M + 130, y, items, W - 2 * M - 130, delay=d)
-        p.append(rise(d, t(M, y + 16, k, 11, "dim", 700, 2)))
-        p += cp
-        y = ny + 18
-        p.append(line(y - 8, delay=d))
-        y += 8
-        d += 0.1
-    return p, y - 6
+    p, y = title("Stack"), 108
+    for i, (label, items) in enumerate(STACK):
+        pp, bottom = pills(260, y, items.split(" · "), W - M - 260, 17)
+        p.append(up(i + 1, t(M, y + 25, label, 17, ACC, 700, True), *pp))
+        y = bottom + 20
+    return p, y + 24
 
 
 def certs():
-    p, y = section("06", "CREDENTIALS", "~/06-certifications")
-    top = y - 6
-    n = len(CERTS)
-    row = 62
-    p.append(line(top, M + 76, top + n * row - 22, vertical=True, delay=0.3))
+    p, y = title("Credentials"), 108
     for i, (yr, name, org) in enumerate(CERTS):
-        cy = y + i * row
-        d = 0.4 + i * 0.12
-        parts = [t(M, cy + 5, yr, 14, "acc", 700),
-                 f'<circle cx="{M + 76}" cy="{cy}" r="5" fill="{{acc}}"/>',
-                 t(M + 100, cy + 5, name, 16, "fg", 600, 0, fam=SANS),
-                 t(M + 100, cy + 25, org, 12, "dim", 400, 0, fam=SANS)]
-        if i == 0:
-            parts.insert(2, f'<circle class="ring" cx="{M + 76}" cy="{cy}" r="5" fill="none" stroke="{{acc}}" stroke-width="2"/>')
-        p.append(rise(d, *parts))
-    return p, y + n * row - 14
+        p.append(up(i + 1, box(M, y, W - 2 * M, 84, CARD, ACC if i < 2 else LINE, 14),
+                    t(M + 26, y + 51, yr, 22, ACC, 700, True), t(M + 130, y + 38, name, 24, FG, 700),
+                    t(M + 130, y + 66, org, 16, DIM, mono=True)))
+        y += 96
+    return p, y + 24
 
 
-def bare(num, label, path):
-    return section(num, label, path)
-
-
-def footer():
-    y = 44
-    return [line(10, delay=0.0),
-            rise(0.2,
-                 f'<circle cx="{M + 6}" cy="{y - 4}" r="5" fill="{{acc}}" class="pulse"/>',
-                 f'<circle class="ring" cx="{M + 6}" cy="{y - 4}" r="5" fill="none" stroke="{{acc}}" stroke-width="2"/>',
-                 t(M + 24, y, FOOTER, 13, "dim", 400, 0, fam=SANS)),
-            ], 72
-
-
-PANELS = {
-    "header": header, "whoami": whoami, "impact": impact, "projects": projects, "opensource": opensource,
-    "stack": stack, "certs": certs, "footer": footer,
-    "activity": lambda: bare("07", "ACTIVITY", "~/07-activity"),
-    "writing": lambda: bare("08", "WRITING", "~/08-writing"),
-}
-
-if __name__ == "__main__":
+def main():
     here = os.path.dirname(os.path.abspath(__file__))
-    os.makedirs(os.path.join(here, "dark"), exist_ok=True)
-    for name, fn in PANELS.items():
-        parts, h = fn()
-        for theme, c in THEMES.items():
-            out = os.path.join(here, "dark" if theme == "dark" else "", f"{name}.svg")
-            s = svg(parts, h)
-            for k, v in c.items():
-                s = s.replace("{" + k + "}", v)
-            with open(out, "w") as f:
-                f.write(s)
-    # cache-bust: GitHub/browsers cache raw SVGs, so version the README references by content hash
-    import glob, hashlib, re
-    h = hashlib.md5(b"".join(open(f, "rb").read() for f in sorted(glob.glob(os.path.join(here, "**", "*.svg"), recursive=True)))).hexdigest()[:8]
+    total, year, months, first, today = fetch()
+    out = {}
+
+    def add(name, built, label, w=W):
+        out[name] = panel(built[0], built[1], label, w)
+
+    add("hero", hero(), "Hi, I'm Husnain. Principal Software Engineer building cloud-native platforms and iOS apps.")
+    for key, text in [("site", "Portfolio"), ("linkedin", "LinkedIn"), ("medium", "Medium"), ("x", "X"), ("email", "Email"),
+                      ("verify-claude", "Verify Claude cert"), ("verify-aws", "Verify AWS cert")]:
+        out[f"btn-{key}"] = button(text, key == "site")
+    add("follow-li", follow("LINKEDIN", "Let's connect", "Husnain Ali · Riyadh", "follow →"), "Follow on LinkedIn", 600)
+    add("follow-medium", follow("MEDIUM", "I write it down", "iOS · cloud · DevOps", "read →"), "Read on Medium", 600)
+    add("stats", stats(total, year, months, today), f"{total:,} contributions in the last year")
+    add("heatmap", heatmap(year, today), "Contributions per day, last 6 months")
+    add("months", monthly(months, first, today), "Contributions per month, last 12 months")
+    add("terminal", terminal(), ". ".join(x for _, x in TERMINAL))
+    add("now", now(), "Now at ILI DIGITAL GmbH: Principal Software Engineer")
+    add("impact", impact(), "Impact: " + ", ".join(f"{a} {b}" for a, b, _ in IMPACT))
+    add("projects", projects(), "Selected work: " + ", ".join(n for _, items in PROJECT_GROUPS for n, _, _ in items))
+    add("oss-title", (title("Open source", "Swift packages"), 108), "Open source")
+    for name, desc, tags in OSS:
+        add(f"oss-{name.lower()}", oss_card(name, desc, tags), f"{name}: {desc}")
+    add("stack", stack(), "Stack: " + ", ".join(v for _, v in STACK))
+    add("certs", certs(), "Credentials: " + ", ".join(n for _, n, _ in CERTS))
+    add("writing", (title("Writing", "latest on Medium"), 108), "Latest writing")
+
+    for name, svg in out.items():
+        with open(os.path.join(here, f"{name}.svg"), "w") as f:
+            f.write(svg)
+    # cache-bust: GitHub and browsers cache raw SVGs, so version README references by content hash
+    h = hashlib.md5("".join(out[k] for k in sorted(out)).encode()).hexdigest()[:8]
     readme = os.path.join(here, "..", "README.md")
     txt = open(readme).read()
-    txt = re.sub(r'(assets/(?:dark/)?\w+\.svg)(\?v=\w+)?', rf'\1?v={h}', txt)
+    txt = re.sub(r"(assets/[\w-]+\.svg)(\?v=\w+)?", rf"\1?v={h}", txt)
     open(readme, "w").write(txt)
-    print("ok", len(PANELS) * 2, "svgs, cache version", h)
+    print("ok", len(out), "svgs, version", h)
+
+
+if __name__ == "__main__":
+    main()
